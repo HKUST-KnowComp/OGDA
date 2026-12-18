@@ -1,4 +1,4 @@
-"""Command line: build an Ontology for a Lake, search it, and answer a Task with it."""
+"""Command line: build an Ontology for a Lake, search it and answer a Task."""
 
 from __future__ import annotations
 
@@ -18,14 +18,18 @@ from .retrieval import retrieve
 def build(args) -> None:
     document = yaml.safe_load(Path(args.config).read_text()) or {}
     settings = dict(document.get("construction") or {})
-    for name in ("max_passes", "max_tokens", "files_per_visit", "max_claims_per_visit"):
+    for name in ("max_passes", "max_tokens", "files_per_visit", "max_claims_per_visit", "ontology_format"):
         if getattr(args, name) is not None:
             settings[name] = getattr(args, name)
     output = Path(args.output)
     llm = OpenAICompatibleClient(args.config, record_path=output / "logs" / "llm.jsonl")
     store = OntologyStore(output / "ontology")
-    construction = Construction(store, llm, ConstructionConfig.from_dict(settings),
-                                scratch_root=Path(args.scratch), log_root=output / "logs")
+    config = ConstructionConfig.from_dict(settings)
+    if config.ontology_format == "ossie":
+        from .ossie.construction import OssieConstruction as builder
+    else:
+        builder = Construction
+    construction = builder(store, llm, config, scratch_root=Path(args.scratch), log_root=output / "logs")
     if not (args.resume and store.exists()):
         construction.start(args.lake_id or Path(args.lake).name, Path(args.lake), args.exclude, args.strip_key)
     ontology = construction.run()
@@ -39,6 +43,14 @@ def build(args) -> None:
     }
     (output / "construction-summary.json").write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))
+
+
+def export(args) -> None:
+    from .ossie.export import write
+
+    store = OntologyStore(args.ontology)
+    report = write(store)
+    print(json.dumps({"output": str(store.root / "ossie"), **report}, indent=2))
 
 
 def search(args) -> None:
@@ -77,8 +89,13 @@ def main(argv: list[str] | None = None) -> None:
     run.add_argument("--resume", action="store_true")
     run.add_argument("--max-passes", type=int, help="Maximum Schema-enrichment Passes after File mapping")
     run.add_argument("--max-tokens", type=int)
-    run.add_argument("--files-per-visit", type=int)
+    run.add_argument("--files-per-visit", type=int, help="File families per File mapping visit")
     run.add_argument("--max-claims-per-visit", type=int)
+    run.add_argument("--ontology-format", choices=["ogda", "ossie"],
+                     help="ossie: Ossie prompts, and Apache Ossie documents under ontology/ossie/ (default: ogda)")
+
+    ossie = commands.add_parser("export", help="Write the Apache Ossie documents of a build to <ontology>/ossie/")
+    ossie.add_argument("--ontology", required=True, help="The ontology directory of a build")
 
     find = commands.add_parser("search", help="Retrieve Ontology objects and Experience for a query")
     find.add_argument("--ontology", required=True, help="The ontology directory of a build")
@@ -94,7 +111,7 @@ def main(argv: list[str] | None = None) -> None:
     task.add_argument("--scratch", required=True, help="Task scratch, for example exp_env/<benchmark>/<run-id>/tasks/<task-id>")
 
     args = parser.parse_args(argv)
-    {"build": build, "search": search, "ask": ask}[args.command](args)
+    {"build": build, "export": export, "search": search, "ask": ask}[args.command](args)
 
 
 if __name__ == "__main__":

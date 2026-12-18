@@ -63,21 +63,6 @@ def list_files(root: str | Path) -> list[str]:
     return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and not p.is_symlink())
 
 
-def batches(files: list[str], size: int) -> list[list[str]]:
-    """Group Files by directory, prioritizing Documentation candidates in each group.
-
-    Names affect visit order only; the Proposer must establish whether a candidate is Documentation.
-    """
-    if size < 1:
-        raise ValueError("files_per_visit must be positive")
-    groups: dict[str, list[str]] = {}
-    for path in files:
-        groups.setdefault(str(Path(path).parent), []).append(path)
-    ordered = [sorted(group, key=lambda path: (not documentation_candidate(path), path))
-               for _, group in sorted(groups.items())]
-    return [group[i:i + size] for group in ordered for i in range(0, len(group), size)]
-
-
 def documentation_candidate(path: str) -> bool:
     """A filename hint for ordering, never proof of Documentation authority."""
     name = Path(path).stem.casefold().replace("-", "_")

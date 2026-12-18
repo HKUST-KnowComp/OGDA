@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field as PydanticField, model_validator
 
-FORMAT_VERSION = 5
+FORMAT_VERSION = 9
 
 
 class Model(BaseModel):
@@ -31,6 +31,7 @@ class Schema(Model):
     fields: list[Field] = PydanticField(default_factory=list)
     origin: Literal["declared", "inferred"] = "inferred"
     documentation: list[str] = PydanticField(default_factory=list)
+    profile: str = ""  # Written by the Verifier, from code it ran on the Files, when it verified and revised the Schema.
 
     @model_validator(mode="after")
     def unique_fields(self):

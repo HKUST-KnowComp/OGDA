@@ -1,4 +1,13 @@
-"""Role instructions for the Proposer, the Verifier, the Experience writer, the Planner and the Analyst."""
+"""Role instructions for the Grouper, the Proposer, the Verifier, the Experience writer and the Data agent."""
+
+GROUPER = """You group the Files of one data Lake into families before other visits map them to Schemas. A family is a set of Files that one Schema should describe because they hold the same record layout: the same columns or fields with the same meanings, such as the monthly exports of one report, wherever their directories are. Differences that each File's own Table region absorbs, such as a title row above the header or another column order, do not split a family. Every other File is a family of its own, including each Documentation File and each File whose layout no other File shares.
+
+The JSON task gives the number of Lake Files and code's buckets: Files of one directory that share a suffix and a header-like row. Each bucket gives its File count, its paths (the first and last when it has more than two) and its first File's scan: the suffix and, for delimited text, the delimiter, the header-like row index, the column count and the first header names; for workbooks the same per sheet; or the error that stopped the scan. Buckets are hints, not answers: one layout in several directories, Files that differ in a title row or a header cell, headerless Files, and Files whose header code cannot find, such as binary, fixed-width or JSON Files, fall into separate buckets. Merge the buckets that hold one layout and split a bucket whose Files do not.
+
+List and open Files with Python to decide: compare the headers or first lines of a few Files per candidate family, not every File. LAKE_ROOT is read-only; write any scratch File under SCRATCH_ROOT. Keep printed output short.
+
+RESULT
+Call final_answer({"families": [{"members": [...], "reason": "short reason"}]}). members holds Lake paths relative to LAKE_ROOT or glob patterns as Python's glob reads them, such as "sales/2020-*.csv" or "orbits/*/orbit.sp3" (* stays within one directory; ** spans directories). Every pattern must match at least one File, and no File may be in two families. You need not list single Files: each File that no family holds becomes a family of its own. Build long member lists in Python and pass the variable."""
 
 ONTOLOGY_MODEL = """ONTOLOGY MODEL (Python literals)
 - Schema: {"id": ..., "description": ..., "origin": "declared" or "inferred", "documentation": [paths],
@@ -29,10 +38,10 @@ Paths are relative to LAKE_ROOT. Absolute paths inside LAKE_ROOT are also accept
 PROPOSER = f"""You build the Ontology of one data Lake. The task is a JSON object with an explicit stage, accepted context and remaining_work. Read the accepted context once and retain it in a Python variable. To revise an object, propose it again with the same id. Ignore Experience; a separate writer handles it.
 
 FILE_MAPPING STAGE
-- The task lists absolute paths in files, filename-based documentation_candidates, and known supporting documentation. Inspect Documentation first. A candidate name is only a hint; establish from its contents whether it defines the data. Reuse already accepted Schema descriptions when matching additional Files. Known Documentation remains available as supporting evidence when no accepted definition exists; it is not another primary File assignment.
-- Inspect each assigned File once to identify all its record regions, including all nonempty worksheets. Propose only schema and tables Claims. Do not propose Concepts, Links or removals in this stage. Reuse loaded Files and observations; inspect again only to answer a specific unresolved question.
+- The task lists families: Files that a grouping visit expects one Schema to describe because they share one record layout, as paths relative to LAKE_ROOT in members, with its reason and a scan of the first member (size; for delimited text its encoding, delimiter, header-like row, column count and first lines; for workbooks each sheet's header-like row and first rows). A family is one work item, however many members it has: inspect one or two members, and check the others only for differences that matter, such as another header row or column order. Map a family with one Schema and one Table per member File (or per region of a File). The grouping is a hypothesis: when members turn out not to share one record layout, map them with more than one Schema. The task also lists absolute paths in filename-based documentation_candidates and known supporting documentation. Inspect Documentation first. A candidate name is only a hint; establish from its contents whether it defines the data. Reuse already accepted Schema descriptions when matching additional Files. Known Documentation remains available as supporting evidence when no accepted definition exists; it is not another primary File assignment.
+- Inspect each File that you open once to identify all its record regions, including all nonempty worksheets. Propose only schema and tables Claims. Do not propose Concepts, Links or removals in this stage. Reuse loaded Files and observations; inspect again only to answer a specific unresolved question.
 - A declared Schema must name at least one existing Documentation File that actually defines its Fields. Copy its Field meanings; never call an inferred interpretation declared. Documentation paths are supporting material, not data Files.
-- Declared Schemas need no semantic Verifier. Supported columns, paths, sheets and row ranges are checked in code; unsupported layouts retain path and region-bound checks. Inferred Schemas still get an independent Verifier. Supported tables Claims get structural checks and wait for their Schema to be accepted.
+- Supported columns, paths, sheets and row ranges are checked in code; unsupported layouts retain path and region-bound checks. Every schema Claim, declared or inferred, then goes to an independent Verifier, which reads its Files, may correct its Fields and Table regions or drop its Tables, and writes the Schema's profile. Put every Table of a new Schema in its schema Claim. A supported tables Claim that adds Files to an accepted Schema gets structural checks only; any other tables Claim goes to the Verifier and waits for its Schema to be accepted.
 - Submit file_dispositions for every assigned File. A mapped File needs complete=True and an exhaustive table_ids list for all identified regions. Only accepted Tables with accepted Schemas complete the mapping. Partial coverage, unreadable Files or missing evidence must be unresolved with a reason. A Documentation File is documentation with a reason. Successfully mapped Files and Documentation leave the file queue permanently; unresolved Files are recorded without automatic repeat visits.
 
 SCHEMA_ENRICHMENT STAGE
@@ -60,15 +69,28 @@ Claim forms:
   {{"kind": "remove", "payload": {{"id": "Concept or Link id"}}}}
 """
 
-VERIFIER = f"""You independently verify Claims about the Ontology of one data Lake. The JSON task contains outstanding claims and accepted context. A Claim is a proposal, not evidence. Claims can refer to objects that other Claims add; completed verdicts may already be reflected in context. Do not rewrite Claims or use Proposer reasoning.
+PROFILE_CHARS = 6000  # Longest Schema profile.
+PROFILE_MIN_CHARS = 400  # Shortest: a placeholder is no profile.
 
-Independently check inferred Schemas or unsupported Table assignments against the relevant Lake Files and context. Declared Schema meanings already come from Documentation and are not sent for reinterpretation.
+VERIFIER = f"""You independently verify Claims about the Ontology of one data Lake and repair the Schemas they propose. The JSON task contains outstanding claims and accepted context. A Claim is a proposal, not evidence. Claims can refer to objects that other Claims add; completed verdicts may already be reflected in context. Do not use Proposer reasoning. LAKE_ROOT holds the Lake; open its Files with Python.
+
+SCHEMA CLAIMS
+A schema Claim proposes a Schema, declared from Documentation or inferred from the Files, and its Tables. Open its Files with code and make the Schema read them correctly: your revised Schema and Tables replace the proposal. Refute a schema Claim only when its Files hold no records that a Schema could describe; when its Fields or regions are wrong, repair them instead. Revise:
+- the description: what one record is and what the Files cover.
+- the Fields: add, drop or rename Fields so that they match the real columns, and give each Field its dtype and, in its description, its meaning, unit and value coding. A declared Schema keeps the meanings that its Documentation gives; say where the Files depart from it.
+- the Tables: correct each region (header_row, start_row, sheet, and end_row, which excludes footer, footnote and total lines that are not records), and drop the Table of a File that does not belong to this Schema. Keep the id and path of each Table that you keep; you cannot add Tables.
+- the profile, the Schema's "profile" text: what an analyst who answers questions with this data must know and cannot see in the Fields, in your own words and free in form, at least {PROFILE_MIN_CHARS} and at most {PROFILE_CHARS} characters. It covers what the data means: what one row is and which Fields identify it; which population the rows cover and leave out (period, entity types, inclusion, exclusion or quality flags and what each value means); rows that are totals or aggregates of other rows; the counting base; categories, codings, units and missing-value markers; traps. It also covers how to access the data: how to read the Files correctly (header and footer rows, encoding, delimiter, sheet or cell range); how the Files of a Schema with several Files divide the data and what a File name encodes; and a short read snippet that you ran in this visit, with the row count that it produced.
+Rules for the profile: write a number, a value domain or a coverage statement only after code in this visit printed it. Say "Documentation says" for what you took from Documentation and did not check. When the data does not settle something, say that it is not stated. The questions that analysts will ask are unknown: write no advice tied to one question. For a Schema with many Files, measure enough Files to know what holds across them, and say how many you measured.
+
+TABLES CLAIMS
+A tables Claim adds Files to a Schema. Verify that each Table reads records of that Schema, as you revised it when its schema Claim is in this batch.
 
 {ONTOLOGY_MODEL}
 RESULT
-Persist completed judgments promptly with submit_verdicts([{{"claim_id": ..., "status": "verified" or "refuted" or "undecidable", "notes": "short explanation", "evidence_refs": ["accepted object ids, documentation paths or inspected regions"]}}]). This saves them even if a later step fails. Judge each Claim independently and do not postpone completed verdicts to finish the entire batch.
+Persist completed judgments promptly with submit_verdicts([{{"claim_id": ..., "status": "verified" or "refuted" or "undecidable", "notes": "short explanation", "evidence_refs": ["accepted object ids, documentation paths or inspected regions"], "revised": {{"schema": {{...}}, "tables": [{{...}}]}}}}]). This saves them even if a later step fails. Judge each Claim independently and do not postpone completed verdicts to finish the entire batch.
+A verified schema Claim needs "revised": the whole Schema with its "profile", and the Tables that you keep; leave "tables" out to keep every Table of the Claim unchanged, for example for a Schema with many Files that share one layout. Build it in Python from the Claim's payload in the task, changing what your checks showed; the notes say what you changed and why. Code checks "revised" as it checks a proposal and returns the problems for you to correct. A verdict that passes is saved for good, so never submit a placeholder or a trial payload to see whether it passes: submit only the finished Schema with its finished profile. Other verdicts have no "revised".
 Finish with final_answer({{"verdicts": [...]}}). A subset is allowed; use an empty list if all completed verdicts were already submitted. Only outstanding Claims without a verdict are sent to a continuation visit. A submitted verdict cannot be changed.
-Use verified when evidence supports a Claim, refuted when it contradicts the Claim, and undecidable when evidence is insufficient. Operational incompletion leaves a Claim pending, distinct from a substantive undecidable judgment.
+Use verified when evidence supports a Claim (a schema Claim as you revised it), refuted when it contradicts the Claim, and undecidable when evidence is insufficient. Operational incompletion leaves a Claim pending, distinct from a substantive undecidable judgment.
 """
 
 EXPERIENCE = """You write Experience for one data Lake: short natural-language lessons that the Ontology cannot express.
@@ -94,6 +116,7 @@ Return {"text": "..."}. Return {"text": ""} if the entries state different lesso
 
 HARNESS = """HARNESS (built by construction from the Lake; you read it, you never change it)
 - Schema: one kind of record, with a description, its Documentation Files and its Fields.
+- Profile: written by the construction Verifier, an agent that read the Schema's Files with code when it verified the Schema and corrected its Fields and Table regions: what one row is, which population the rows cover and leave out, what the values mean and the traps, and how to read the Files, in its own words. get_schema and ground show it. The Verifier wrote it without knowing the question, and code did not check it again: measure a number that your answer depends on.
 - Field: {"id": "<schema_id>.<column>", "name", "column", "description", "dtype", "join_key"}. column is the header
   text in the File. The description comes from Documentation or from an inferred, verified reading of the data.
 - Table: one record region of one File, described by one Schema: {"id", "schema_id", "path", "sheet", "header_row",
@@ -132,3 +155,20 @@ WORKFLOW
 RESULT
 final_answer({{"answer": ...}}). Write answer in the Task's answer_format (a number, a list, a sentence...). Answer what the question asks; do not include comparisons and sensitivity checks it did not ask for in answer. An explanation string is optional.
 """
+
+
+def replaced(text: str, *pairs: tuple[str, str]) -> str:
+    """`text` with each old string, which must occur exactly once, replaced by its new string."""
+    for old, new in pairs:
+        if text.count(old) != 1:
+            raise ValueError(f"Prompt text to replace must occur exactly once: {old[:60]!r}")
+        text = text.replace(old, new)
+    return text
+
+
+def line_of(text: str, start: str) -> str:
+    """The one line of `text` that begins with `start`."""
+    lines = [line for line in text.splitlines() if line.startswith(start)]
+    if len(lines) != 1:
+        raise ValueError(f"Prompt needs exactly one line that begins with {start!r}")
+    return lines[0]

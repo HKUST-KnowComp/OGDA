@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+from itertools import islice
 from pathlib import Path
 
 import openpyxl
@@ -74,11 +75,12 @@ def parse_tables(payload: dict, schema_id: str, lake_root: Path) -> list[dict]:
     return [table.model_dump(mode="json") for table in tables]
 
 
-def read_rows(path: Path, sheet: str | None) -> list[list[str]]:
+def read_rows(path: Path, sheet: str | None, limit: int | None = None) -> list[list[str]]:
+    """The cells of a File or worksheet as strings; with `limit`, only its first rows are parsed."""
     if path.suffix.lower() in {".xlsx", ".xlsm"}:
         workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
         try:
-            rows = workbook[sheet or workbook.sheetnames[0]].iter_rows(values_only=True)
+            rows = islice(workbook[sheet or workbook.sheetnames[0]].iter_rows(values_only=True), limit)
             return [["" if cell is None else str(cell) for cell in row] for row in rows]
         finally:
             workbook.close()
@@ -91,16 +93,16 @@ def read_rows(path: Path, sheet: str | None) -> list[list[str]]:
         dialect = csv.Sniffer().sniff(text[:65536], delimiters=",\t;|")
     except csv.Error:
         dialect = csv.excel_tab if path.suffix.lower() == ".tsv" else csv.excel
-    return list(csv.reader(io.StringIO(text), dialect))
+    return list(islice(csv.reader(io.StringIO(text), dialect), limit))
 
 
 def static_check(kind: str, payload: dict, columns: list[str] | None, lake_root: Path) -> list[str] | None:
     """Check documented structure without reinterpreting its meaning.
 
     Declared Schemas require existing Documentation and use all supported Table checks. Unsupported
-    layouts retain path/region checks from parsing and still need no semantic Verifier. Inferred Schemas
-    and tables Claims get the same checks only when every Table has a supported header layout; otherwise
-    None means LLM verification. An inferred Schema always goes to the Verifier as well.
+    layouts retain path/region checks from parsing. Inferred Schemas and tables Claims get the same checks
+    only when every Table has a supported header layout; otherwise None means LLM verification. Every
+    schema Claim goes to the Verifier as well.
     """
     declared = kind == "schema" and payload["schema"]["origin"] == "declared"
     if kind not in ("schema", "tables") or columns is None:

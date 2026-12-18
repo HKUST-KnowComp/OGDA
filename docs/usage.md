@@ -29,7 +29,7 @@ The Responses transport sends requests to `<base_url>/responses`; keep the confi
 | --- | --- | --- |
 | `construction.max_passes` | `3` | Schema-enrichment passes after file mapping |
 | `construction.max_tokens` | `2000000` | Construction token budget |
-| `construction.files_per_visit` | `8` | File-mapping batch size |
+| `construction.files_per_visit` | `8` | File families per mapping visit |
 | `construction.max_claims_per_visit` | `20` | Claims in one proposer visit |
 | `construction.agent.max_steps` | `20` | Agent steps per construction visit |
 | `data_agent.agent.max_steps` | `40` | Steps for answering one task |
@@ -61,7 +61,9 @@ uv run ogda build \
 
 Choose exclusion patterns and keys for your own data; the example is not a complete filter for every benchmark. Construction copies the lake to `<output>/ontology/lake`, applies the exclusions, and leaves the original unchanged. Agents can edit files in the copy during construction.
 
-Use a fresh output directory for a new run. To continue interrupted or budget-stopped construction, repeat its command with `--resume`. Submitted claims and completed verifier judgments persist. Increase `--max-passes` or `--max-tokens` when continuing a run stopped at the corresponding limit.
+Construction scans the lake and groups files that share a record layout, even across directories. If grouping fails to finish, files with the same directory, suffix and header signature form a group. The proposer can split a group when layouts differ. The verifier checks both declared and inferred schemas against the files and writes a profile describing record meaning, coverage, caveats and how to read the data.
+
+Format 9 requires a fresh build for older ontologies, including format 5. Use a fresh output directory for a new run. To continue interrupted or budget-stopped construction, repeat its command with `--resume`. Submitted claims and completed verifier judgments persist. Increase `--max-passes` or `--max-tokens` when continuing a run stopped at the corresponding limit.
 
 Inspect `construction-summary.json` and the saved progress before using an ontology. A stopped run can still have unresolved mappings or pending verification; the CLI does not make every stopped run complete.
 
@@ -96,7 +98,7 @@ uv run ogda ask \
   --scratch exp_env/my-lake/run-001/tasks/income-001
 ```
 
-The data agent uses `search_ontology`, `get_schema`, and `ground` to find and ground evidence. It reads the lake copy without changing it and writes artifacts under the task scratch directory's `workspace/`. An unmapped file can be grounded by path and is recorded as outside the ontology.
+The data agent uses `search_ontology`, `get_schema`, and `ground` to find and ground evidence. It reads the lake copy without changing it and writes artifacts under the task scratch directory's `workspace/`. Both `get_schema` and `ground` show the profile before the fields. Search results omit the profile. An unmapped file can be grounded by path and is recorded as outside the ontology.
 
 One code step can search, ground files, and compute over them. New `ground` context is automatically included in the next model observation even if Python ignores the return value, prints too much output, or fails later in the step. Shared schema definitions and their field descriptions are shown once; each grounded table identifies its `schema_id`. The agent must review new context before finalizing: a `final_answer` in the same step is rejected, while its completed computations remain available for the next step. Repeated grounding that adds no context does not delay finalization. If the step budget ends before context can be reviewed and an answer accepted, the task remains incomplete.
 
@@ -106,7 +108,7 @@ The agent submits `final_answer({"answer": ...})`; an optional `explanation` is 
 
 | Path relative to a construction output directory | Contents |
 | --- | --- |
-| `ontology/ontology.json` | Schemas, tables, concepts, links, claims, experience, and progress; format version 5 |
+| `ontology/ontology.json` | Schemas, tables, concepts, links, claims, experience, and progress; format version 9 |
 | `ontology/lake/` | The copied lake |
 | `construction-summary.json` | Stop reason, counts, claim outcomes, and usage |
 | `logs/construction.jsonl` | Construction stages, file dispositions, and claim outcomes |

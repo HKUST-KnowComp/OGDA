@@ -5,12 +5,14 @@ Nodes are Concepts, Schemas, Fields, Tables and Files. Edges join a Field or a T
 Concept, Schema, Field and Table by term overlap; the top matches of any type seed a breadth-first walk that
 ignores edge direction. A node passes at most `NEIGHBORS` neighbours to the next hop, ranked by the query, so a
 Schema with many Fields or Tables keeps the result small. Schemas come back as summaries; `schema_detail` opens
-one. Experience is returned when it is anchored to a returned object or when its text matches.
+one. Experience is returned when it is anchored to a returned object or when its text matches. A Schema's text
+includes its first File names.
 """
 
 from __future__ import annotations
 
 import math
+import posixpath
 import re
 from collections import Counter
 
@@ -20,6 +22,7 @@ STOP = {"the", "a", "an", "of", "and", "in", "to", "for", "is", "are", "with", "
         "how", "from", "by", "on", "at", "as", "be", "or", "that", "this"}
 NEIGHBORS = 10
 TABLES_PER_SCHEMA = 10
+FILE_NAMES = 5  # File names of a Schema's first Tables that its text includes.
 
 
 def tokens(text: str) -> Counter:
@@ -45,7 +48,8 @@ def table_counts(ontology: Ontology) -> Counter:
 
 
 def schema_summary(ontology: Ontology, schema_id: str, counts: Counter | None = None) -> dict:
-    """A Schema without its Fields: what one record is, its Documentation and how many Fields and Tables it has."""
+    """A Schema without its Fields and profile: what one record is, its Documentation, and how many Fields and Tables
+    it has."""
     schema = ontology.schemas[schema_id]
     counts = table_counts(ontology) if counts is None else counts
     return {"id": schema.id, "description": schema.description, "origin": schema.origin,
@@ -53,12 +57,15 @@ def schema_summary(ontology: Ontology, schema_id: str, counts: Counter | None = 
 
 
 def schema_detail(ontology: Ontology, schema_id: str, tables: int = TABLES_PER_SCHEMA) -> dict:
-    """A Schema with all its Fields and its first Tables; table_count says how many Tables it has."""
+    """A Schema with its profile, all its Fields and its first Tables; table_count says how many Tables it has."""
     if schema_id not in ontology.schemas:
         raise ValueError(f"No Schema {schema_id!r}; search_ontology finds Schema ids")
+    schema = ontology.schemas[schema_id]
     own = sorted((t for t in ontology.tables.values() if t.schema_id == schema_id), key=lambda t: t.id)
-    return {**ontology.schemas[schema_id].model_dump(mode="json"), "table_count": len(own),
-            "tables": [t.model_dump(mode="json") for t in own[:tables]]}
+    detail = {**schema.model_dump(mode="json"), "table_count": len(own),
+              "tables": [t.model_dump(mode="json") for t in own[:tables]]}
+    front = ("id", "description", "profile")  # Before the Fields: output may be cut.
+    return {**{key: detail[key] for key in front}, **detail}
 
 
 def graph(ontology: Ontology) -> dict[str, list[tuple[str, tuple[str, str, str]]]]:
@@ -79,7 +86,11 @@ def retrieve(ontology: Ontology, query: str, limit: int = 10, hops: int = 2) -> 
     fields = ontology.fields()
     texts = {c.id: f"{c.name} {c.description}" for c in ontology.concepts.values()}
     texts.update({f.id: f"{f.name} {f.column} {f.description}" for f in fields.values()})
-    texts.update({s.id: f"{s.id} {s.description}" for s in ontology.schemas.values()})
+    names: dict[str, list[str]] = {}
+    for table in sorted(ontology.tables.values(), key=lambda t: t.id):
+        if len(names.setdefault(table.schema_id, [])) < FILE_NAMES:
+            names[table.schema_id].append(posixpath.basename(table.path))
+    texts.update({s.id: " ".join([s.id, s.description, *names.get(s.id, [])]) for s in ontology.schemas.values()})
     texts.update({t.id: f"{t.id} {t.path}" for t in ontology.tables.values()})
     score = {node: similarity(query, text) for node, text in texts.items()}
     seeds = top([(value, node) for node, value in score.items()], limit)

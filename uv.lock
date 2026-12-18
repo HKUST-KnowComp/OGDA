@@ -1553,6 +1553,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "duckdb" },
+    { name = "jsonschema" },
     { name = "litellm" },
     { name = "openai" },
     { name = "openpyxl" },
@@ -1582,6 +1583,7 @@ benchmarks = [
 requires-dist = [
     { name = "duckdb", specifier = ">=1" },
     { name = "ipython", marker = "extra == 'benchmarks'", specifier = ">=8" },
+    { name = "jsonschema", specifier = ">=4.18" },
     { name = "litellm", specifier = ">=1" },
     { name = "nltk", marker = "extra == 'benchmarks'", specifier = ">=3.8" },
     { name = "ollama", marker = "extra == 'benchmarks'", specifier = ">=0.4" },
